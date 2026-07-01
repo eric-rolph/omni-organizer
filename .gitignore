@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+organized/
+cleaning_report.json
+transaction.log
