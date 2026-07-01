@@ -16,6 +16,7 @@ def main():
     parser.add_argument("destination", help="Destination directory for organized files")
     parser.add_argument("--dry-run", action="store_true", help="Print what would happen without modifying anything")
     parser.add_argument("--use-llm", action="store_true", help="Use Ornith LLM for ambiguous files (Requires LM Studio)")
+    parser.add_argument("--deep-scan", action="store_true", help="Extract text/images/metadata to semantic sort (Implies --use-llm)")
     parser.add_argument("--move", action="store_true", help="Physically move files instead of Symlinking (DANGEROUS)")
     
     args = parser.parse_args()
@@ -29,11 +30,12 @@ def main():
     console.print(f"Source: {src}")
     console.print(f"Destination: {args.destination}")
     console.print(f"Mode: {'DRY RUN' if args.dry_run else ('MOVE' if args.move else 'SYMLINK')}")
-    console.print(f"LLM Enabled: {args.use_llm}")
+    console.print(f"LLM Enabled: {args.use_llm or args.deep_scan}")
+    console.print(f"Deep Scan: {args.deep_scan}")
     print("-" * 50)
     
     scanner = Scanner()
-    classifier = Classifier(use_llm=args.use_llm)
+    classifier = Classifier(use_llm=args.use_llm, deep_scan=args.deep_scan)
     mover = Mover(output_dir=args.destination, use_symlinks=not args.move)
     
     # 1. Scan phase
