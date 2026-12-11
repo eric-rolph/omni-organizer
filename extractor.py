@@ -19,7 +19,7 @@ class Extractor:
             reader = PdfReader(path)
             if len(reader.pages) == 0:
                 return ""
-            return reader.pages[0].extract_text()[:2000]
+            return (reader.pages[0].extract_text() or "")[:2000]
         except Exception:
             return ""
 
@@ -66,8 +66,8 @@ class Extractor:
                 # Save to a temporary bytes buffer
                 import io
                 buffered = io.BytesIO()
-                # Always convert to RGB to avoid alpha channel issues with JPEG
-                if img.mode in ("RGBA", "P"):
+                # Always convert to RGB to avoid alpha/palette/CMYK issues with JPEG
+                if img.mode != "RGB":
                     img = img.convert("RGB")
                 img.save(buffered, format="JPEG")
                 return base64.b64encode(buffered.getvalue()).decode('utf-8')

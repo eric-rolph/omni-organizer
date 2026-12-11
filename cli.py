@@ -10,7 +10,7 @@ from mover import Mover
 
 console = Console()
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Omni-Organizer: Cross-platform Agentic File Organizer")
     parser.add_argument("source", help="Source directory or drive to scan")
     parser.add_argument("destination", help="Destination directory for organized files")
@@ -19,7 +19,7 @@ def main():
     parser.add_argument("--deep-scan", action="store_true", help="Extract text/images/metadata to semantic sort (Implies --use-llm)")
     parser.add_argument("--move", action="store_true", help="Physically move files instead of Symlinking (DANGEROUS)")
     
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     
     src = Path(args.source)
     if not src.exists():

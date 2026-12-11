@@ -1,0 +1,7 @@
+pyyaml>=6.0
+rich>=13.0
+openai>=1.0
+pypdf>=4.0
+python-docx>=1.0
+mutagen>=1.47
+pillow>=10.0

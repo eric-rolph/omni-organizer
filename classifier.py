@@ -6,13 +6,30 @@ from rich.console import Console
 from extractor import Extractor
 
 console = Console()
+_MODULE_DIR = Path(__file__).resolve().parent
+
 
 class Classifier:
-    def __init__(self, config_path: str = "config.yaml", use_llm: bool = False, deep_scan: bool = False):
-        with open(config_path, 'r') as f:
+    def __init__(
+        self,
+        config_path: str = "config.yaml",
+        use_llm: bool = False,
+        deep_scan: bool = False,
+        prompts_path: str = "prompts.yaml",
+    ):
+        cfg = Path(config_path)
+        if not cfg.exists() and config_path == "config.yaml" and (_MODULE_DIR / "config.yaml").exists():
+            cfg = _MODULE_DIR / "config.yaml"
+        with open(cfg, "r", encoding="utf-8") as f:
             self.config = yaml.safe_load(f)
-            
-        with open("prompts.yaml", 'r') as f:
+
+        prompts = Path(prompts_path)
+        if not prompts.exists() and prompts_path == "prompts.yaml":
+            if (cfg.resolve().parent / "prompts.yaml").exists():
+                prompts = cfg.resolve().parent / "prompts.yaml"
+            elif (_MODULE_DIR / "prompts.yaml").exists():
+                prompts = _MODULE_DIR / "prompts.yaml"
+        with open(prompts, "r", encoding="utf-8") as f:
             self.prompts = yaml.safe_load(f)
             
         self.use_llm = use_llm
@@ -98,7 +115,7 @@ class Classifier:
                 temperature=0.1,
                 max_tokens=15
             )
-            cat = response.choices[0].message.content.strip()
+            cat = (response.choices[0].message.content or "").strip()
             # Clean up response
             cat = "".join(c for c in cat if c.isalnum() or c in ("_", "-"))
             if not cat: return 'Misc'
