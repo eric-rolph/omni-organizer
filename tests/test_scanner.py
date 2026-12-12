@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 import yaml
 
 from scanner import Scanner
@@ -126,3 +127,33 @@ def test_scanner_loads_default_config_from_other_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     scanner = Scanner()
     assert ".git" in scanner.ignore_dirs
+
+
+def test_scanner_tolerates_minimal_config_without_blacklists(tmp_path):
+    cfg = tmp_path / "minimal.yaml"
+    cfg.write_text(yaml.safe_dump({"categories": {"Docs": [".txt"]}}), encoding="utf-8")
+    root = tmp_path / "files"
+    root.mkdir()
+    sample = root / "hello.txt"
+    sample.write_text("hi", encoding="utf-8")
+
+    scanner = Scanner(str(cfg))
+    assert scanner.blacklists == []
+    assert scanner.blacklist_names == set()
+    assert scanner.ignore_dirs == set()
+    assert list(scanner.scan(str(root))) == [sample]
+
+    # Empty YAML file and null blacklists also work cleanly
+    empty_cfg = tmp_path / "empty.yaml"
+    empty_cfg.write_text("", encoding="utf-8")
+    assert list(Scanner(str(empty_cfg)).scan(str(root))) == [sample]
+
+    null_bl_cfg = tmp_path / "null_bl.yaml"
+    null_bl_cfg.write_text("blacklists: null\nignore_dirs: null\n", encoding="utf-8")
+    assert list(Scanner(str(null_bl_cfg)).scan(str(root))) == [sample]
+
+    # Non-dict YAML root raises ValueError
+    bad_cfg = tmp_path / "bad.yaml"
+    bad_cfg.write_text("- not-a-mapping\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        Scanner(str(bad_cfg))

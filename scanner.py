@@ -12,28 +12,41 @@ class Scanner:
         if not cfg.exists() and config_path == "config.yaml" and DEFAULT_CONFIG_PATH.exists():
             cfg = DEFAULT_CONFIG_PATH
         with open(cfg, "r", encoding="utf-8") as f:
-            self.config = yaml.safe_load(f)
+            loaded_cfg = yaml.safe_load(f)
+        if loaded_cfg is None:
+            self.config = {}
+        elif isinstance(loaded_cfg, dict):
+            self.config = loaded_cfg
+        else:
+            raise ValueError(f"Config file '{cfg}' must contain a YAML mapping")
 
         self.system = sys.platform
         self.blacklists = []
         self.blacklist_names = set()
 
+        raw_blacklists_cfg = self.config.get("blacklists")
+        blacklists = raw_blacklists_cfg if isinstance(raw_blacklists_cfg, dict) else {}
+
         if self.system.startswith("win"):
-            raw_blacklists = self.config["blacklists"].get("windows", [])
+            raw_blacklists = blacklists.get("windows") or []
         elif self.system == "darwin":
-            raw_blacklists = self.config["blacklists"].get("mac", [])
+            raw_blacklists = blacklists.get("mac") or []
         else:
-            raw_blacklists = self.config["blacklists"].get("linux", [])
+            raw_blacklists = blacklists.get("linux") or []
 
-        for entry in raw_blacklists:
-            entry_path = Path(entry)
-            if entry_path.is_absolute():
-                self.blacklists.append(entry_path.resolve())
-            else:
-                name = entry.lower() if self.system.startswith("win") else entry
-                self.blacklist_names.add(name)
+        if isinstance(raw_blacklists, (list, tuple, set)):
+            for entry in raw_blacklists:
+                if not isinstance(entry, str) or not entry.strip():
+                    continue
+                entry_path = Path(entry)
+                if entry_path.is_absolute():
+                    self.blacklists.append(entry_path.resolve())
+                else:
+                    name = entry.lower() if self.system.startswith("win") else entry
+                    self.blacklist_names.add(name)
 
-        self.ignore_dirs = set(self.config.get("ignore_dirs", []))
+        raw_ignore_dirs = self.config.get("ignore_dirs")
+        self.ignore_dirs = set(raw_ignore_dirs) if isinstance(raw_ignore_dirs, (list, tuple, set)) else set()
 
     def _is_blacklisted(self, path: Path) -> bool:
         """Check if a path is in or under a blacklisted directory."""
