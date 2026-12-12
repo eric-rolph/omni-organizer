@@ -1,5 +1,12 @@
 # Omni-Organizer Configuration
 
+# OpenAI-compatible LLM backend settings
+# Precedence: CLI flags (--base-url, --model) > env vars (OMNI_LLM_*) > config.yaml > defaults
+llm:
+  base_url: "http://localhost:1234/v1"
+  model: "local-model"
+  api_key: "lm-studio"
+
 # Safe boundaries to completely ignore to prevent destroying the OS
 blacklists:
   windows:
