@@ -139,16 +139,14 @@ def main(argv=None):
             try:
                 file_hash, duplicate_of = mover.find_duplicate(file_path)
             except Exception as e:
-                mover.report["skipped_files"].append({
-                    "source": str(file_path),
-                    "error": str(e),
-                })
+                mover.record_skipped(file_path, error=str(e), dry_run=args.dry_run)
                 continue
             if duplicate_of is not None:
-                mover.report["skipped_files"].append({
-                    "source": str(file_path),
-                    "reason": f"duplicate of {duplicate_of}",
-                })
+                mover.record_skipped(
+                    file_path,
+                    reason=f"duplicate of {duplicate_of}",
+                    dry_run=args.dry_run,
+                )
                 continue
 
         category = classifier.classify(file_path)
