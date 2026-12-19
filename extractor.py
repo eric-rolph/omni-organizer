@@ -10,9 +10,15 @@ from rich.console import Console
 console = Console()
 
 class Extractor:
-    def __init__(self, max_text_lines: int = 50, image_max_size: tuple = (512, 512)):
+    def __init__(
+        self,
+        max_text_lines: int = 50,
+        image_max_size: tuple = (512, 512),
+        max_text_chars: int = 8000,
+    ):
         self.max_text_lines = max_text_lines
         self.image_max_size = image_max_size
+        self.max_text_chars = max_text_chars
 
     def _extract_text_pdf(self, path: Path) -> str:
         try:
@@ -34,12 +40,17 @@ class Extractor:
     def _extract_text_plain(self, path: Path) -> str:
         try:
             with open(path, 'r', encoding='utf-8') as f:
-                lines = []
+                chunks = []
+                remaining = max(0, self.max_text_chars)
                 for _ in range(self.max_text_lines):
-                    line = f.readline()
-                    if not line: break
-                    lines.append(line)
-                return "".join(lines)
+                    if remaining <= 0:
+                        break
+                    line = f.readline(remaining)
+                    if not line:
+                        break
+                    chunks.append(line)
+                    remaining -= len(line)
+                return "".join(chunks)[:max(0, self.max_text_chars)]
         except Exception:
             return ""
 
@@ -82,7 +93,7 @@ class Extractor:
         # 1. Try Documents
         if ext == '.pdf':
             return {'type': 'text', 'content': self._extract_text_pdf(path)}
-        if ext in ['.doc', '.docx']:
+        if ext == '.docx':
             return {'type': 'text', 'content': self._extract_text_docx(path)}
             
         # 2. Try Images

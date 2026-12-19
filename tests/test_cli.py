@@ -226,3 +226,59 @@ def test_cli_accepts_minimal_custom_config_without_blacklists(tmp_path):
     cli.main([str(src), str(out), "--move", "--config", str(cfg_path)])
 
     assert (out / "Notes" / "todo.note").read_text(encoding="utf-8") == "buy milk"
+
+
+def test_cli_interrupted_move_run_can_still_be_undone(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    first = src / "first.pdf"
+    second = src / "second.pdf"
+    first.write_bytes(b"%PDF-1")
+    second.write_bytes(b"%PDF-2")
+    out = tmp_path / "dest"
+
+    original_classify = cli.Classifier.classify
+
+    def fail_on_second(self, path):
+        if path.name == "second.pdf":
+            raise RuntimeError("simulated crash mid-run")
+        return original_classify(self, path)
+
+    with patch.object(cli.Scanner, "scan", return_value=iter([first, second])):
+        with patch.object(cli.Classifier, "classify", fail_on_second):
+            with pytest.raises(RuntimeError, match="simulated crash"):
+                cli.main([str(src), str(out), "--move"])
+
+    assert not first.exists()
+    assert (out / "Documents" / "first.pdf").exists()
+    assert (out / "cleaning_report.json").exists()
+
+    cli.main(["--undo", str(out)])
+    assert first.read_bytes() == b"%PDF-1"
+    assert not (out / "Documents" / "first.pdf").exists()
+
+
+def test_cli_subsequent_move_run_merges_prior_report_for_undo(tmp_path):
+    src1 = tmp_path / "src1"
+    src2 = tmp_path / "src2"
+    src1.mkdir()
+    src2.mkdir()
+    f1 = src1 / "doc1.pdf"
+    f2 = src2 / "photo.png"
+    f1.write_bytes(b"%PDF-1")
+    f2.write_bytes(b"PNG-2")
+    out = tmp_path / "dest"
+
+    with patch.object(cli.Scanner, "scan", return_value=iter([f1])):
+        cli.main([str(src1), str(out), "--move"])
+
+    with patch.object(cli.Scanner, "scan", return_value=iter([f2])):
+        cli.main([str(src2), str(out), "--move"])
+
+    report = json.loads((out / "cleaning_report.json").read_text(encoding="utf-8"))
+    assert report["summary"] == {"Documents": 1, "Images": 1}
+    assert len(report["moved_files"]) == 2
+
+    cli.main(["--undo", str(out)])
+    assert f1.read_bytes() == b"%PDF-1"
+    assert f2.read_bytes() == b"PNG-2"

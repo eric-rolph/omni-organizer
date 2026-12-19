@@ -2,6 +2,7 @@ import os
 import shutil
 import json
 import hashlib
+import tempfile
 from pathlib import Path
 from datetime import datetime
 
@@ -63,6 +64,8 @@ class Mover:
         self._seen_hashes: dict[str, str] = {}
         self.transaction_log = self.output_dir / "transaction.log"
         self.report_file = self.output_dir / "cleaning_report.json"
+        self._prior_report_loaded = False
+        self._prior_report: dict | None = None
 
         self.report = {
             "mode": self.mode,
@@ -105,6 +108,22 @@ class Mover:
                 return new_path
             counter += 1
 
+    def record_skipped(
+        self,
+        src: Path,
+        *,
+        reason: str | None = None,
+        error: str | None = None,
+        dry_run: bool = False,
+    ):
+        entry = {"source": str(src)}
+        if reason is not None:
+            entry["reason"] = reason
+        if error is not None:
+            entry["error"] = error
+        self.report["skipped_files"].append(entry)
+        self.save_report(dry_run=dry_run)
+
     def move_file(self, src: Path, category: str, dry_run: bool = False, _file_hash: str | None = None):
         """Move or symlink a file into its category folder."""
         file_hash = _file_hash
@@ -113,16 +132,14 @@ class Mover:
                 if file_hash is None:
                     file_hash = self.compute_sha256(src)
             except Exception as e:
-                self.report["skipped_files"].append({
-                    "source": str(src),
-                    "error": str(e)
-                })
+                self.record_skipped(src, error=str(e), dry_run=dry_run)
                 return
             if file_hash in self._seen_hashes:
-                self.report["skipped_files"].append({
-                    "source": str(src),
-                    "reason": f"duplicate of {self._seen_hashes[file_hash]}"
-                })
+                self.record_skipped(
+                    src,
+                    reason=f"duplicate of {self._seen_hashes[file_hash]}",
+                    dry_run=dry_run,
+                )
                 return
 
         safe_category = self._sanitize_category(category)
@@ -163,13 +180,106 @@ class Mover:
                 "error": str(e)
             })
 
+        self.save_report(dry_run=dry_run)
+
+    def _load_prior_report(self) -> dict | None:
+        if not self.report_file.exists() or not self.report_file.is_file():
+            return None
+        try:
+            with open(self.report_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else None
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    @staticmethod
+    def _merge_reports(prior: dict | None, current: dict) -> dict:
+        if prior is None:
+            return current
+
+        prior_mode = prior.get("mode")
+        prior_moved = prior.get("moved_files") if isinstance(prior.get("moved_files"), list) else []
+        current_moved = current.get("moved_files", [])
+
+        current_dests = {
+            _normalize_resolved(Path(entry["destination"]))
+            for entry in current_moved
+            if isinstance(entry, dict)
+            and isinstance(entry.get("destination"), str)
+            and entry["destination"].strip()
+        }
+
+        merged_moved = []
+        superseded_counts: dict[str, int] = {}
+        for entry in prior_moved:
+            if not isinstance(entry, dict):
+                continue
+            dest_val = entry.get("destination")
+            if isinstance(dest_val, str) and dest_val.strip():
+                if _normalize_resolved(Path(dest_val)) in current_dests:
+                    cat = entry.get("category")
+                    if isinstance(cat, str) and cat:
+                        superseded_counts[cat] = superseded_counts.get(cat, 0) + 1
+                    continue
+            entry_copy = dict(entry)
+            if "mode" not in entry_copy and prior_mode:
+                entry_copy["mode"] = prior_mode
+            merged_moved.append(entry_copy)
+        merged_moved.extend(current_moved)
+
+        merged_summary: dict[str, int] = {}
+        raw_prior_summary = prior.get("summary")
+        if isinstance(raw_prior_summary, dict):
+            for cat, count in raw_prior_summary.items():
+                if isinstance(cat, str) and isinstance(count, int) and not isinstance(count, bool):
+                    merged_summary[cat] = count
+        for cat, removed in superseded_counts.items():
+            if cat in merged_summary:
+                remaining = merged_summary[cat] - removed
+                if remaining > 0:
+                    merged_summary[cat] = remaining
+                else:
+                    del merged_summary[cat]
+        for cat, count in current.get("summary", {}).items():
+            merged_summary[cat] = merged_summary.get(cat, 0) + count
+
+        prior_skipped = prior.get("skipped_files") if isinstance(prior.get("skipped_files"), list) else []
+        merged_skipped = list(prior_skipped) + list(current.get("skipped_files", []))
+
+        return {
+            "mode": current["mode"],
+            "summary": merged_summary,
+            "skipped_files": merged_skipped,
+            "moved_files": merged_moved,
+        }
+
     def save_report(self, dry_run: bool = False):
         if dry_run:
             return
 
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        with open(self.report_file, 'w', encoding='utf-8') as f:
-            json.dump(self.report, f, indent=2)
+        if not self._prior_report_loaded:
+            self._prior_report = self._load_prior_report()
+            self._prior_report_loaded = True
+
+        payload = self._merge_reports(self._prior_report, self.report)
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=f".{self.report_file.name}.",
+            suffix=".tmp",
+            dir=str(self.output_dir),
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, self.report_file)
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
 
     @staticmethod
     def undo(report_path: str | Path, dry_run: bool = False) -> dict:

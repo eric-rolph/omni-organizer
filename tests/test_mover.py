@@ -443,3 +443,84 @@ def test_undo_legacy_report_skips_ambiguous_transaction_log_entry(tmp_path):
     assert summary["skipped"][0]["reason"] == "ambiguous legacy report entry"
     assert dest.read_text(encoding="utf-8") == "do not guess"
     assert not src.exists()
+
+
+def test_move_file_persists_report_incrementally_without_save_report(tmp_path):
+    src = tmp_path / "src" / "important.txt"
+    src.parent.mkdir()
+    src.write_text("persisted immediately", encoding="utf-8")
+    out_dir = tmp_path / "organized"
+
+    mover = Mover(str(out_dir), use_symlinks=False)
+    mover.move_file(src, "Documents", dry_run=False)
+
+    # Simulate an abrupt interruption before mover.save_report() is called
+    assert mover.report_file.exists()
+    persisted = json.loads(mover.report_file.read_text(encoding="utf-8"))
+    assert len(persisted["moved_files"]) == 1
+    assert persisted["summary"] == {"Documents": 1}
+
+    summary = Mover.undo(out_dir, dry_run=False)
+    assert len(summary["restored"]) == 1
+    assert src.read_text(encoding="utf-8") == "persisted immediately"
+
+
+def test_save_report_is_atomic_and_preserves_existing_report_on_failure(tmp_path):
+    out_dir = tmp_path / "organized"
+    out_dir.mkdir()
+    existing_payload = {
+        "mode": "move",
+        "summary": {"Documents": 1},
+        "skipped_files": [],
+        "moved_files": [{"source": "a", "destination": "b", "category": "Documents", "mode": "move"}],
+    }
+    report_file = out_dir / "cleaning_report.json"
+    report_file.write_text(json.dumps(existing_payload), encoding="utf-8")
+
+    mover = Mover(str(out_dir), use_symlinks=False)
+    mover.report["summary"]["Images"] = 1
+    mover.report["moved_files"].append({
+        "source": "c", "destination": "d", "category": "Images", "mode": "move"
+    })
+
+    with patch("mover.os.replace", side_effect=OSError("simulated crash during replace")):
+        with pytest.raises(OSError):
+            mover.save_report(dry_run=False)
+
+    # Original report remains intact and temp files were cleaned up
+    assert json.loads(report_file.read_text(encoding="utf-8")) == existing_payload
+    assert [p.name for p in out_dir.iterdir()] == ["cleaning_report.json"]
+
+
+def test_subsequent_run_merges_with_prior_report_and_preserves_undo(tmp_path):
+    src1 = tmp_path / "src1" / "first.txt"
+    src2 = tmp_path / "src2" / "second.png"
+    src1.parent.mkdir()
+    src2.parent.mkdir()
+    src1.write_text("one", encoding="utf-8")
+    src2.write_bytes(b"PNG")
+    out_dir = tmp_path / "organized"
+
+    mover1 = Mover(str(out_dir), use_symlinks=False)
+    mover1.move_file(src1, "Documents", dry_run=False)
+
+    # Second run into the same output directory
+    mover2 = Mover(str(out_dir), use_symlinks=False)
+    mover2.move_file(src2, "Images", dry_run=False)
+
+    merged = json.loads((out_dir / "cleaning_report.json").read_text(encoding="utf-8"))
+    assert merged["summary"] == {"Documents": 1, "Images": 1}
+    assert len(merged["moved_files"]) == 2
+
+    # Dry-run on a third run must not touch the merged report
+    src3 = tmp_path / "src2" / "third.txt"
+    src3.write_text("three", encoding="utf-8")
+    mover3 = Mover(str(out_dir), use_symlinks=False)
+    mover3.move_file(src3, "Documents", dry_run=True)
+    assert len(json.loads((out_dir / "cleaning_report.json").read_text(encoding="utf-8"))["moved_files"]) == 2
+
+    # Full undo rolls back both prior and subsequent runs
+    summary = Mover.undo(out_dir, dry_run=False)
+    assert len(summary["restored"]) == 2
+    assert src1.read_text(encoding="utf-8") == "one"
+    assert src2.read_bytes() == b"PNG"

@@ -108,3 +108,29 @@ def test_extract_corrupt_image_falls_back_gracefully(tmp_path):
 
     result = Extractor().digest(bad_img)
     assert result == {"type": "none", "content": None}
+
+
+def test_digest_does_not_route_legacy_doc_to_python_docx(tmp_path):
+    legacy_doc = tmp_path / "legacy.doc"
+    legacy_doc.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1\x00\x00")
+
+    with patch("extractor.Document") as mock_document:
+        result = Extractor().digest(legacy_doc)
+
+    mock_document.assert_not_called()
+    assert result == {"type": "none", "content": None}
+
+
+def test_extract_plain_text_caps_oversized_minified_files(tmp_path):
+    minified = tmp_path / "bundle.min.js"
+    minified.write_text("x" * 20000, encoding="utf-8")
+
+    result = Extractor().digest(minified)
+    assert result["type"] == "text"
+    assert len(result["content"]) == 8000
+
+    multiline = tmp_path / "big.log"
+    multiline.write_text(("A" * 500 + "\n") * 30, encoding="utf-8")
+    custom = Extractor(max_text_lines=50, max_text_chars=1200).digest(multiline)
+    assert custom["type"] == "text"
+    assert len(custom["content"]) == 1200
